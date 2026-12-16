@@ -4588,6 +4588,87 @@ OpFunctionEnd
               HasSubstr("Default must be an OpLabel instruction"));
 }
 
+TEST_F(ValidateCFG, BranchConditionalWeightsBothZero) {
+  const std::string spirv = R"(
+OpCapability Shader
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %main "main"
+OpExecutionMode %main LocalSize 1 1 1
+%void = OpTypeVoid
+%bool = OpTypeBool
+%true = OpConstantTrue %bool
+%void_fn = OpTypeFunction %void
+%main = OpFunction %void None %void_fn
+%entry = OpLabel
+OpSelectionMerge %merge None
+OpBranchConditional %true %a %merge 0 0
+%a = OpLabel
+OpBranch %merge
+%merge = OpLabel
+OpReturn
+OpFunctionEnd
+)";
+
+  CompileSuccessfully(spirv);
+  EXPECT_EQ(SPV_ERROR_INVALID_ID, ValidateInstructions());
+  EXPECT_THAT(getDiagnosticString(),
+              HasSubstr("At least one Branch Weight of OpBranchConditional "
+                        "must be non-zero"));
+}
+
+TEST_F(ValidateCFG, BranchConditionalWeightsOverflow) {
+  const std::string spirv = R"(
+OpCapability Shader
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %main "main"
+OpExecutionMode %main LocalSize 1 1 1
+%void = OpTypeVoid
+%bool = OpTypeBool
+%true = OpConstantTrue %bool
+%void_fn = OpTypeFunction %void
+%main = OpFunction %void None %void_fn
+%entry = OpLabel
+OpSelectionMerge %merge None
+OpBranchConditional %true %a %merge 4294967295 1
+%a = OpLabel
+OpBranch %merge
+%merge = OpLabel
+OpReturn
+OpFunctionEnd
+)";
+
+  CompileSuccessfully(spirv);
+  EXPECT_EQ(SPV_ERROR_INVALID_ID, ValidateInstructions());
+  EXPECT_THAT(getDiagnosticString(),
+              HasSubstr("The sum of the Branch Weights of OpBranchConditional "
+                        "must not overflow a 32-bit unsigned integer"));
+}
+
+TEST_F(ValidateCFG, BranchConditionalWeightsGood) {
+  const std::string spirv = R"(
+OpCapability Shader
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %main "main"
+OpExecutionMode %main LocalSize 1 1 1
+%void = OpTypeVoid
+%bool = OpTypeBool
+%true = OpConstantTrue %bool
+%void_fn = OpTypeFunction %void
+%main = OpFunction %void None %void_fn
+%entry = OpLabel
+OpSelectionMerge %merge None
+OpBranchConditional %true %a %merge 4294967294 1
+%a = OpLabel
+OpBranch %merge
+%merge = OpLabel
+OpReturn
+OpFunctionEnd
+)";
+
+  CompileSuccessfully(spirv);
+  EXPECT_EQ(SPV_SUCCESS, ValidateInstructions());
+}
+
 TEST_F(ValidateCFG, BlockDepthRecursion) {
   const std::string text = R"(
 OpCapability Shader
@@ -5118,6 +5199,104 @@ OpFunctionEnd
   EXPECT_EQ(SPV_SUCCESS, ValidateInstructions());
 }
 
+TEST_F(ValidateCFG, MaximalReconvergenceInvocationRepack) {
+  const std::string text = R"(
+    OpCapability RayTracingKHR
+    OpExtension "SPV_KHR_ray_tracing"
+    OpExtension "SPV_KHR_maximal_reconvergence"
+    OpMemoryModel Logical GLSL450
+    OpEntryPoint CallableKHR %main "main"
+    OpExecutionMode %main MaximallyReconvergesKHR
+    %void = OpTypeVoid
+    %func = OpTypeFunction %void
+    %int = OpTypeInt 32 1
+    %uint = OpTypeInt 32 0
+    %uint_0 = OpConstant %uint 0
+    %data_ptr = OpTypePointer CallableDataKHR %int
+    %data = OpVariable %data_ptr CallableDataKHR
+    %helper = OpFunction %void None %func
+    %helper_entry = OpLabel
+    OpExecuteCallableKHR %uint_0 %data
+    OpReturn
+    OpFunctionEnd
+    %main = OpFunction %void None %func
+    %label = OpLabel
+    %call = OpFunctionCall %void %helper
+    OpReturn
+    OpFunctionEnd
+    )";
+
+  CompileSuccessfully(text, SPV_ENV_VULKAN_1_0);
+  EXPECT_EQ(SPV_ERROR_INVALID_ID, ValidateInstructions(SPV_ENV_VULKAN_1_0));
+  EXPECT_THAT(getDiagnosticString(),
+              AnyVUID("VUID-StandaloneSpirv-MaximallyReconvergesKHR-09565"));
+}
+
+TEST_F(ValidateCFG, MaximalReconvergenceInvocationRepackDirectUse) {
+  const std::string text = R"(
+    OpCapability RayTracingKHR
+    OpExtension "SPV_KHR_ray_tracing"
+    OpExtension "SPV_KHR_maximal_reconvergence"
+    OpMemoryModel Logical GLSL450
+    OpEntryPoint CallableKHR %main "main"
+    OpExecutionMode %main MaximallyReconvergesKHR
+    %void = OpTypeVoid
+    %func = OpTypeFunction %void
+    %int = OpTypeInt 32 1
+    %uint = OpTypeInt 32 0
+    %uint_0 = OpConstant %uint 0
+    %data_ptr = OpTypePointer CallableDataKHR %int
+    %data = OpVariable %data_ptr CallableDataKHR
+    %main = OpFunction %void None %func
+    %label = OpLabel
+    OpExecuteCallableKHR %uint_0 %data
+    OpReturn
+    OpFunctionEnd
+  )";
+
+  CompileSuccessfully(text, SPV_ENV_VULKAN_1_0);
+  EXPECT_EQ(SPV_ERROR_INVALID_ID, ValidateInstructions(SPV_ENV_VULKAN_1_0));
+  EXPECT_THAT(getDiagnosticString(),
+              AnyVUID("VUID-StandaloneSpirv-MaximallyReconvergesKHR-09565"));
+  EXPECT_THAT(
+      getDiagnosticString(),
+      HasSubstr("The MaximallyReconvergesKHR Execution Mode must not be "
+                "applied to an entry point if an invocation repack "
+                "instruction (OpExecuteCallableKHR) is statically "
+                "used"));
+}
+
+TEST_F(ValidateCFG, MaximalReconvergenceInvocationRepackInOtherEntryPoint) {
+  const std::string text = R"(
+    OpCapability RayTracingKHR
+    OpExtension "SPV_KHR_ray_tracing"
+    OpExtension "SPV_KHR_maximal_reconvergence"
+    OpMemoryModel Logical GLSL450
+    OpEntryPoint CallableKHR %main "main"
+    OpEntryPoint CallableKHR %other "other"
+    OpExecutionMode %main MaximallyReconvergesKHR
+    %void = OpTypeVoid
+    %func = OpTypeFunction %void
+    %int = OpTypeInt 32 1
+    %uint = OpTypeInt 32 0
+    %uint_0 = OpConstant %uint 0
+    %data_ptr = OpTypePointer CallableDataKHR %int
+    %data = OpVariable %data_ptr CallableDataKHR
+    %main = OpFunction %void None %func
+    %label = OpLabel
+    OpReturn
+    OpFunctionEnd
+    %other = OpFunction %void None %func
+    %other_label = OpLabel
+    OpExecuteCallableKHR %uint_0 %data
+    OpReturn
+    OpFunctionEnd
+    )";
+
+  CompileSuccessfully(text, SPV_ENV_VULKAN_1_0);
+  EXPECT_EQ(SPV_SUCCESS, ValidateInstructions(SPV_ENV_VULKAN_1_0));
+}
+
 TEST_F(ValidateCFG, StructurallyUnreachableContinuePredecessor) {
   const std::string text = R"(
                OpCapability Shader
@@ -5387,8 +5566,62 @@ TEST_F(ValidateCFG, LifetimeNonPointer) {
   EXPECT_EQ(SPV_ERROR_INVALID_DATA, ValidateInstructions());
   EXPECT_THAT(
       getDiagnosticString(),
-      HasSubstr(
-          "OpLifetimeStart pointer operand type must be a OpTypePointer"));
+      HasSubstr("OpLifetimeStart pointer operand type must be a OpTypePointer "
+                "or OpTypeUntypedPointerKHR"));
+}
+
+TEST_F(ValidateCFG, LifetimeUntypedPointerGood) {
+  const std::string text = R"(
+           OpCapability Kernel
+           OpCapability Addresses
+           OpCapability UntypedPointersKHR
+           OpExtension "SPV_KHR_untyped_pointers"
+           OpMemoryModel Physical64 OpenCL
+           OpEntryPoint Kernel %func "main"
+   %uint = OpTypeInt 32 0
+   %void = OpTypeVoid
+      %5 = OpTypeFunction %void
+    %ptr = OpTypeUntypedPointerKHR Function
+  %func = OpFunction %void None %5
+  %entry = OpLabel
+    %var = OpUntypedVariableKHR %ptr Function %uint
+           OpLifetimeStart %var 4
+           OpLifetimeStop %var 4
+           OpReturn
+           OpFunctionEnd
+)";
+
+  CompileSuccessfully(text);
+  EXPECT_EQ(SPV_SUCCESS, ValidateInstructions());
+}
+
+TEST_F(ValidateCFG, LifetimeUntypedPointerStorageClass) {
+  const std::string text = R"(
+           OpCapability Kernel
+           OpCapability Addresses
+           OpCapability UntypedPointersKHR
+           OpExtension "SPV_KHR_untyped_pointers"
+           OpMemoryModel Physical64 OpenCL
+           OpEntryPoint Kernel %func "main"
+   %uint = OpTypeInt 32 0
+   %void = OpTypeVoid
+      %5 = OpTypeFunction %void
+    %ptr = OpTypeUntypedPointerKHR Function
+%ptr_cwg = OpTypeUntypedPointerKHR CrossWorkgroup
+  %func = OpFunction %void None %5
+  %entry = OpLabel
+    %var = OpUntypedVariableKHR %ptr Function %uint
+   %cast = OpBitcast %ptr_cwg %var
+           OpLifetimeStart %cast 4
+           OpReturn
+           OpFunctionEnd
+)";
+
+  CompileSuccessfully(text);
+  EXPECT_EQ(SPV_ERROR_INVALID_DATA, ValidateInstructions());
+  EXPECT_THAT(getDiagnosticString(),
+              HasSubstr("OpLifetimeStart pointer operand must be in the "
+                        "Function storage class"));
 }
 
 }  // namespace

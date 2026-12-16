@@ -1566,8 +1566,8 @@ TEST_F(ValidateExtInst, GlslStd450LdexpFloatExp) {
   ASSERT_EQ(SPV_ERROR_INVALID_DATA, ValidateInstructions());
   EXPECT_THAT(getDiagnosticString(),
               HasSubstr("GLSL.std.450 Ldexp: "
-                        "expected operand Exp to be a 32-bit int scalar "
-                        "or vector type"));
+                        "expected operand Exp to be an int scalar or vector "
+                        "type"));
 }
 
 TEST_F(ValidateExtInst, GlslStd450LdexpExpWrongSize) {
@@ -1592,8 +1592,8 @@ TEST_F(ValidateExtInst, GlslStd450LdexpExpNoType) {
   ASSERT_EQ(SPV_ERROR_INVALID_DATA, ValidateInstructions());
   EXPECT_THAT(getDiagnosticString(),
               HasSubstr("GLSL.std.450 Ldexp: "
-                        "expected operand Exp to be a 32-bit int scalar "
-                        "or vector type"));
+                        "expected operand Exp to be an int scalar or vector "
+                        "type"));
 }
 
 TEST_F(ValidateExtInst, GlslStd450FrexpStructSuccess) {
@@ -2381,7 +2381,8 @@ TEST_F(ValidateExtInst, GlslStd450CrossYWrongType) {
 TEST_F(ValidateExtInst, GlslStd450RefractSuccess) {
   const std::string body = R"(
 %val1 = OpExtInst %f32 %extinst Refract %f32_1 %f32_1 %f32_1
-%val2 = OpExtInst %f32vec2 %extinst Refract %f32vec2_01 %f32vec2_01 %f16_1
+%val2 = OpExtInst %f16vec2 %extinst Refract %f16vec2_01 %f16vec2_01 %f16_1
+%val3 = OpExtInst %f64vec2 %extinst Refract %f64vec2_01 %f64vec2_01 %f64_1
 )";
 
   CompileSuccessfully(GenerateShaderCode(body));
@@ -2446,8 +2447,24 @@ TEST_F(ValidateExtInst, GlslStd450RefractFloat64Eta) {
 )";
 
   CompileSuccessfully(GenerateShaderCode(body));
-  ASSERT_EQ(SPV_SUCCESS, ValidateInstructions());
-  EXPECT_THAT(getDiagnosticString(), Eq(""));
+  ASSERT_EQ(SPV_ERROR_INVALID_DATA, ValidateInstructions());
+  EXPECT_THAT(getDiagnosticString(),
+              HasSubstr("GLSL.std.450 Refract: "
+                        "expected operand Eta to have the same component "
+                        "type as Result Type"));
+}
+
+TEST_F(ValidateExtInst, GlslStd450RefractFloat16Eta) {
+  const std::string body = R"(
+%val1 = OpExtInst %f32vec2 %extinst Refract %f32vec2_01 %f32vec2_01 %f16_1
+)";
+
+  CompileSuccessfully(GenerateShaderCode(body));
+  ASSERT_EQ(SPV_ERROR_INVALID_DATA, ValidateInstructions());
+  EXPECT_THAT(getDiagnosticString(),
+              HasSubstr("GLSL.std.450 Refract: "
+                        "expected operand Eta to have the same component "
+                        "type as Result Type"));
 }
 
 TEST_F(ValidateExtInst, GlslStd450RefractVectorEta) {
@@ -5601,6 +5618,19 @@ OpExtension  "SPV_EXT_relaxed_printf_string_address_space"
                         "Function, or Generic"));
 }
 
+TEST_F(ValidateExtInst, OpenCLStdPrintfFormatPointerToArray) {
+  const std::string body = R"(
+%val1 = OpExtInst %u32 %extinst printf %u8arr_uniform_constant %u32_0 %u32_1
+)";
+
+  CompileSuccessfully(GenerateKernelCode(body));
+  ASSERT_EQ(SPV_ERROR_INVALID_DATA, ValidateInstructions());
+  EXPECT_THAT(
+      getDiagnosticString(),
+      HasSubstr(
+          "OpenCL.std printf: expected Format data type to be 8-bit int"));
+}
+
 TEST_F(ValidateExtInst, OpenCLStdPrintfFormatNotU8Pointer) {
   const std::string body = R"(
 %format = OpAccessChain %u32_ptr_uniform_constant %u32vec8_uniform_constant %u32_0
@@ -8066,6 +8096,82 @@ OpMemoryModel Logical GLSL450
 )";
   CompileSuccessfully(text);
   ASSERT_EQ(SPV_SUCCESS, ValidateInstructions());
+}
+
+TEST_F(ValidateExtInst, NonSemanticDebugPrintfGood) {
+  const std::string text = R"(
+OpCapability Shader
+OpExtension "SPV_KHR_non_semantic_info"
+%1 = OpExtInstImport "NonSemantic.DebugPrintf"
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %main "main"
+OpExecutionMode %main LocalSize 1 1 1
+%fmt = OpString "value: %d"
+%void = OpTypeVoid
+%4 = OpTypeFunction %void
+%int = OpTypeInt 32 1
+%int_1 = OpConstant %int 1
+%main = OpFunction %void None %4
+%6 = OpLabel
+%10 = OpExtInst %void %1 DebugPrintf %fmt %int_1
+OpReturn
+OpFunctionEnd
+)";
+
+  CompileSuccessfully(text);
+  ASSERT_EQ(SPV_SUCCESS, ValidateInstructions());
+}
+
+TEST_F(ValidateExtInst, NonSemanticDebugPrintfFormat) {
+  const std::string text = R"(
+OpCapability Shader
+OpExtension "SPV_KHR_non_semantic_info"
+%9 = OpExtInstImport "NonSemantic.DebugPrintf"
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %main "main"
+OpExecutionMode %main LocalSize 1 1 1
+%void = OpTypeVoid
+%4 = OpTypeFunction %void
+%int = OpTypeInt 32 1
+%int_1 = OpConstant %int 1
+%main = OpFunction %void None %4
+%6 = OpLabel
+%10 = OpExtInst %void %9 DebugPrintf %int_1
+OpReturn
+OpFunctionEnd
+)";
+
+  CompileSuccessfully(text);
+  ASSERT_EQ(SPV_ERROR_INVALID_DATA, ValidateInstructions());
+  EXPECT_THAT(getDiagnosticString(),
+              HasSubstr("DebugPrintf: expected "
+                        "operand Format must be a result id of OpString"));
+}
+
+TEST_F(ValidateExtInst, NonSemanticDebugPrintfResultType) {
+  const std::string text = R"(
+OpCapability Shader
+OpExtension "SPV_KHR_non_semantic_info"
+%1 = OpExtInstImport "NonSemantic.DebugPrintf"
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %main "main"
+OpExecutionMode %main LocalSize 1 1 1
+%fmt = OpString "value: %d"
+%void = OpTypeVoid
+%4 = OpTypeFunction %void
+%int = OpTypeInt 32 1
+%main = OpFunction %void None %4
+%6 = OpLabel
+%10 = OpExtInst %int %1 DebugPrintf %fmt
+OpReturn
+OpFunctionEnd
+)";
+
+  CompileSuccessfully(text);
+  ASSERT_EQ(SPV_ERROR_INVALID_DATA, ValidateInstructions());
+  EXPECT_THAT(getDiagnosticString(),
+              HasSubstr("DebugPrintf: expected "
+                        "result type must be a result id of OpTypeVoid"));
 }
 
 }  // namespace

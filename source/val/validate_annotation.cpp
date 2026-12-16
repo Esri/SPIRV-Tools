@@ -115,7 +115,7 @@ spv_result_t ValidateDecorationTarget(ValidationState_t& _, spv::Decoration dec,
                                       const Instruction* target) {
   auto fail = [&_, dec, target]() -> std::string {
     std::ostringstream ss;
-    ss << _.SpvDecorationString(dec) << " decoration on target <id> "
+    ss << spv::DecorationToString(dec) << " decoration on target <id> "
        << _.getIdName(target->id()) << " ";
     return ss.str();
   };
@@ -238,6 +238,23 @@ spv_result_t ValidateDecorationTarget(ValidationState_t& _, spv::Decoration dec,
                << "must be a cooperative matrix conversion instruction";
       }
       break;
+    case spv::Decoration::UTFEncodedKHR: {
+      if (target->opcode() != spv::Op::OpTypeArray &&
+          target->opcode() != spv::Op::OpTypeRuntimeArray) {
+        return _.diag(SPV_ERROR_INVALID_ID, inst)
+               << fail() << "must be an array type";
+      }
+      const uint32_t element_type = target->GetOperandAs<uint32_t>(1);
+      if (!_.IsIntScalarType(element_type)) {
+        return _.diag(SPV_ERROR_INVALID_ID, inst)
+               << fail() << "must be an array of scalar integer type";
+      }
+      if (!_.IsIntScalarType(element_type, 8)) {
+        return _.diag(SPV_ERROR_INVALID_ID, inst)
+               << fail() << "must have elements with a Width of 8, but the "
+               << "element type has a Width of " << _.GetBitWidth(element_type);
+      }
+    } break;
     default:
       break;
   }
@@ -265,7 +282,7 @@ spv_result_t ValidateDecorationTarget(ValidationState_t& _, spv::Decoration dec,
             sc != spv::StorageClass::HitObjectAttributeEXT &&
             sc != spv::StorageClass::TileImageEXT) {
           return _.diag(SPV_ERROR_INVALID_ID, target)
-                 << _.VkErrorID(6672) << _.SpvDecorationString(dec)
+                 << _.VkErrorID(6672) << spv::DecorationToString(dec)
                  << " decoration must not be applied to this storage class";
         }
         break;
@@ -332,7 +349,7 @@ spv_result_t ValidateDecorate(ValidationState_t& _, const Instruction* inst) {
         (decoration == spv::Decoration::GLSLPacked)) {
       return _.diag(SPV_ERROR_INVALID_ID, inst)
              << _.VkErrorID(4669) << "OpDecorate decoration '"
-             << _.SpvDecorationString(decoration)
+             << spv::DecorationToString(decoration)
              << "' is not valid for the Vulkan execution environment.";
     }
   }
@@ -368,13 +385,13 @@ spv_result_t ValidateDecorate(ValidationState_t& _, const Instruction* inst) {
   if (DecorationTakesIdParameters(decoration)) {
     return _.diag(SPV_ERROR_INVALID_ID, inst)
            << "Decorations taking ID parameters may not be used with "
-              "OpDecorateId";
+              "OpDecorate";
   }
 
   if (target->opcode() != spv::Op::OpDecorationGroup) {
     if (IsMemberDecorationOnly(decoration)) {
       return _.diag(SPV_ERROR_INVALID_ID, inst)
-             << _.SpvDecorationString(decoration)
+             << spv::DecorationToString(decoration)
              << " can only be applied to structure members";
     }
 
@@ -392,7 +409,7 @@ spv_result_t ValidateDecorateId(ValidationState_t& _, const Instruction* inst) {
   const auto target = _.FindDef(target_id);
   if (target && spv::Op::OpDecorationGroup == target->opcode()) {
     return _.diag(SPV_ERROR_INVALID_ID, inst)
-           << "OpMemberDecorate Target <id> " << _.getIdName(target_id)
+           << "OpDecorateId Target <id> " << _.getIdName(target_id)
            << " must not be an OpDecorationGroup instruction.";
   }
 
@@ -417,6 +434,11 @@ spv_result_t ValidateDecorateId(ValidationState_t& _, const Instruction* inst) {
         return _.diag(SPV_ERROR_INVALID_ID, inst)
                << "ArrayStrideIdEXT extra operand must be a 32-bit int "
                   "scalar type.";
+      }
+      if (!spvOpcodeIsConstant(_.GetIdOpcode(operand_id))) {
+        return _.diag(SPV_ERROR_INVALID_ID, inst)
+               << "ArrayStrideIdEXT extra operand must be a constant "
+                  "instruction.";
       }
 
       // Even if spec constant, validation layers will test when frozen
@@ -460,7 +482,7 @@ spv_result_t ValidateDecorateId(ValidationState_t& _, const Instruction* inst) {
 
   if (IsMemberDecorationOnly(decoration)) {
     return _.diag(SPV_ERROR_INVALID_ID, inst)
-           << _.SpvDecorationString(decoration)
+           << spv::DecorationToString(decoration)
            << " can only be applied to structure members";
   }
 
@@ -518,6 +540,10 @@ spv_result_t ValidateMemberDecorate(ValidationState_t& _,
         return _.diag(SPV_ERROR_INVALID_ID, inst)
                << "OffsetIdEXT extra operand must be a 32-bit int scalar type.";
       }
+      if (!spvOpcodeIsConstant(_.GetIdOpcode(operand_id))) {
+        return _.diag(SPV_ERROR_INVALID_ID, inst)
+               << "OffsetIdEXT extra operand must be a constant instruction.";
+      }
       if (!_.ContainsType(struct_type_id, is_descriptor_type, true)) {
         return _.diag(SPV_ERROR_INVALID_ID, inst)
                << "OffsetIdEXT decoration in MemberDecorateIdEXT must only be "
@@ -537,7 +563,7 @@ spv_result_t ValidateMemberDecorate(ValidationState_t& _,
 
   if (IsNotMemberDecoration(decoration)) {
     return _.diag(SPV_ERROR_INVALID_ID, inst)
-           << _.SpvDecorationString(decoration)
+           << spv::DecorationToString(decoration)
            << " cannot be applied to structure members";
   }
 

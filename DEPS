@@ -58,6 +58,7 @@ vars = {
   # Repo sources
   'chromium_git': 'https://chromium.googlesource.com',
   'github': 'https://github.com',
+  'gitlab': 'ssh://git@gitlab.khronos.org',
 
   # Building context
   'build_with_chromium': False,
@@ -70,14 +71,14 @@ vars = {
 
   # Commits for SPIRV-Tools dependencies
 
-  'abseil_revision': 'ba427a3dd37a1948aaca5cda75191cc4b88b4fa8',
-  'effcee_revision': 'f8e8a164822d4f65e757bff66bc00e1567959aa0',
-  'googletest_revision': '49495eacfdbda3f4b6ba219923fedbb2e3f99376',
+  'abseil_revision': 'c3a9a8405a2e5bcbbd27f7f26275309518cbb597',
+  'effcee_revision': '9c2d5b0294c02eea0868392463b96ab92c438e68',
+  'googletest_revision': 'fcf5529f043a9f445af921815a8013577a69ed75',
   # Use a recent protobuf, which can depend on abseil
   'protobuf_revision': '35cd01f9fe9afbeea38cc7b979a3b6bfcde82c03',
-  're2_revision': '972a15cedd008d846f1a39b2e88ce48d7f166cbd',
-  'spirv_headers_revision': 'f0bf307f7c49d26484db596185cece53c37701fc',
-  'mimalloc_revision': 'fc1e2acbced0b3e893da1a1375e02ac159d0423f',
+  're2_revision': 'f8d59480c652c6ced3de7de5a54f43769c6feb1a',
+  'spirv_headers_revision': '7944ae8122329d77f6618b5984bd95335828eb1a',
+  'mimalloc_revision': 'a959ed113802407dfc01bc6a53a5a60fc6ec6f54',
 
   # SPIRV-Tools standalone GN-only dependencies
   'chromium_testing_version': '555e7546214837372345fef14e25eed42ff2ea07',

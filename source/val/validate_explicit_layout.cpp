@@ -76,6 +76,7 @@ struct Impl {
     // The descriptor array type id (if there is one).
     uint32_t descriptor_array_id = 0;
     // The storage class for the memory instruction.
+    // Only used for error messages
     spv::StorageClass storage_class;
     // The layout mode (only relevant if a layout is required).
     LayoutMode layout;
@@ -344,6 +345,15 @@ struct Impl {
       reference->layout = GetStorageClassLayout(sc, buffer_block);
 
       return true;
+    } else if (inst->opcode() == spv::Op::OpAbortKHR) {
+      reference->type_id = inst->GetOperandAs<uint32_t>(0u);
+      // Abort messages doesn't have a storage class
+      reference->storage_class = spv::StorageClass::Max;
+      // The abort message is always packed with scalar rules
+      // See https://gitlab.khronos.org/vulkan/vulkan/-/work_items/4954
+      reference->layout = LayoutMode::kScalar;
+      reference->requirement = LayoutRequirement::kRequired;
+      return true;
     }
 
     // Not a memory reference.
@@ -388,9 +398,9 @@ struct Impl {
                  << vstate.VkErrorID(10684)
                  << "Invalid explicit layout decorations on type "
                  << vstate.getIdName(type_id) << ", the "
-                 << spvtools::StorageClassToString(sc)
+                 << spv::StorageClassToString(sc)
                  << " storage class has an explicit layout from the "
-                 << vstate.SpvDecorationString(dec) << " decoration";
+                 << spv::DecorationToString(dec) << " decoration";
         }
       }
     }
@@ -517,6 +527,23 @@ struct Impl {
     return false;
   }
 
+  // Used to map the option alignment to the Vulkan VUID
+  uint32_t GetAlignVkErrorId(spv::Op opcode) {
+    if (opcode == spv::Op::OpTypeSampler) {
+      return 11476;
+    } else if (opcode == spv::Op::OpTypeSampledImage ||
+               opcode == spv::Op::OpTypeImage) {
+      return 11477;
+    } else if (opcode == spv::Op::OpTypeBufferEXT) {
+      return 11478;
+    } else if (opcode == spv::Op::OpTypeAccelerationStructureKHR) {
+      return 11479;
+    } else if (opcode == spv::Op::OpTypeTensorARM) {
+      return 11480;
+    }
+    return 0;
+  }
+
   // Returns the alignment for type_id for the given layout rules.
   uint32_t GetAlign(uint32_t type_id, LayoutMode mode,
                     const MatrixConstraints& matrix_constraints,
@@ -540,6 +567,8 @@ struct Impl {
       case spv::Op::OpTypeBufferEXT:
       case spv::Op::OpTypeAccelerationStructureKHR:
         return vstate.options()->buffer_descriptor_layout.alignment;
+      case spv::Op::OpTypeTensorARM:
+        return vstate.options()->tensor_descriptor_layout.alignment;
       case spv::Op::OpTypeInt:
       case spv::Op::OpTypeFloat:
         return type_inst->GetOperandAs<uint32_t>(1u) / 8;
@@ -635,6 +664,8 @@ struct Impl {
       case spv::Op::OpTypeBufferEXT:
       case spv::Op::OpTypeAccelerationStructureKHR:
         return vstate.options()->buffer_descriptor_layout.size;
+      case spv::Op::OpTypeTensorARM:
+        return vstate.options()->tensor_descriptor_layout.size;
       case spv::Op::OpTypeInt:
       case spv::Op::OpTypeFloat:
         return type_inst->GetOperandAs<uint32_t>(1u) / 8;
@@ -663,16 +694,16 @@ struct Impl {
         return 0;
       case spv::Op::OpTypeMatrix: {
         const auto num_cols = type_inst->GetOperandAs<uint32_t>(2u);
-        if (matrix_constraints.col_major) {
-          return num_cols * matrix_constraints.stride;
-        } else {
-          const auto* col_inst =
-              vstate.FindDef(type_inst->GetOperandAs<uint32_t>(1u));
-          const auto ele_id = col_inst->GetOperandAs<uint32_t>(1u);
-          const auto num_rows = col_inst->GetOperandAs<uint32_t>(2u);
-          return (num_rows - 1) * matrix_constraints.stride +
-                 num_cols * GetSize(ele_id, {});
-        }
+        const auto* col_inst =
+            vstate.FindDef(type_inst->GetOperandAs<uint32_t>(1u));
+        const auto ele_id = col_inst->GetOperandAs<uint32_t>(1u);
+        const auto num_rows = col_inst->GetOperandAs<uint32_t>(2u);
+        const uint32_t major =
+            matrix_constraints.col_major ? num_cols : num_rows;
+        const uint32_t minor =
+            matrix_constraints.col_major ? num_rows : num_cols;
+        return (major - 1) * matrix_constraints.stride +
+               minor * GetSize(ele_id, {});
       }
       case spv::Op::OpTypeStruct: {
         const auto& members = GetStructMembers(type_id);
@@ -760,9 +791,13 @@ struct Impl {
                           spv::StorageClass storage_class, LayoutMode mode) {
     std::string s;
     std::ostringstream str(s);
-    str << " Instantiated via " << vstate.getIdName(inst->id()) << " in the "
-        << spvtools::StorageClassToString(storage_class)
-        << " storage class using " << mode << " layout rules.";
+    str << " Instantiated via " << vstate.getIdName(inst->id());
+    // OpAbortKHR is an example where there is not storage class
+    if (storage_class != spv::StorageClass::Max) {
+      str << " in the " << spv::StorageClassToString(storage_class)
+          << " storage class";
+    }
+    str << " using " << mode << " layout rules.";
     if (mode != LayoutMode::kScalar) {
       if (storage_class == spv::StorageClass::Workgroup) {
         str << vstate.MissingFeature(
@@ -855,12 +890,14 @@ struct Impl {
       uint32_t align = GetAlign(member_id, mode, mat_constraints);
       if (!IsAlignedTo(offset, align)) {
         return vstate.diag(SPV_ERROR_INVALID_ID, type_inst)
+               << vstate.VkErrorID(GetAlignVkErrorId(member_inst->opcode()))
                << "Structure member " << member_idx << " at offset " << offset
                << " is not aligned to " << align << "."
                << CommonError(inst, storage_class, mode);
       }
       if (!IsAlignedTo(offset + incoming_offset, align)) {
         return vstate.diag(SPV_ERROR_INVALID_ID, type_inst)
+               << vstate.VkErrorID(GetAlignVkErrorId(member_inst->opcode()))
                << "Structure member " << member_idx << " at offset " << offset
                << " plus incoming offset " << incoming_offset
                << " is not aligned to " << align << "."
@@ -1086,9 +1123,9 @@ struct Impl {
                  << vstate.VkErrorID(10684)
                  << "Invalid explicit layout decorations on type "
                  << vstate.getIdName(reference.descriptor_array_id) << ", the "
-                 << spvtools::StorageClassToString(reference.storage_class)
+                 << spv::StorageClassToString(reference.storage_class)
                  << " storage class has an explicit layout from the "
-                 << vstate.SpvDecorationString(
+                 << spv::DecorationToString(
                         array_stride ? spv::Decoration::ArrayStride
                                      : spv::Decoration::ArrayStrideIdEXT)
                  << " decoration";
@@ -1109,6 +1146,20 @@ struct Impl {
       }
 
       if (reference.requirement == LayoutRequirement::kRequired) {
+        // OpTypeBool has no physical size or bit pattern, so it cannot be
+        // used with memory that is required to be explicitly laid out.
+        if (vstate.ContainsType(
+                reference.type_id,
+                [](const Instruction* type_inst) {
+                  return type_inst->opcode() == spv::Op::OpTypeBool;
+                },
+                /* traverse_all_types = */ false)) {
+          return vstate.diag(SPV_ERROR_INVALID_ID, &inst)
+                 << "Type " << vstate.getIdName(reference.type_id)
+                 << " contains an OpTypeBool, which must not be used in the "
+                 << StorageClassToString(reference.storage_class)
+                 << " storage class because it requires an explicit layout";
+        }
         if (auto error =
                 CheckLayout(&inst, reference.type_id, reference.storage_class,
                             reference.layout, 0, {})) {

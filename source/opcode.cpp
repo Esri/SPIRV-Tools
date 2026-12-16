@@ -260,6 +260,7 @@ int32_t spvOpcodeGeneratesType(spv::Op op) {
     case spv::Op::OpTypeAccelerationStructureNV:
     case spv::Op::OpTypeCooperativeMatrixNV:
     case spv::Op::OpTypeCooperativeMatrixKHR:
+    case spv::Op::OpTypeCooperativeVectorMatrixEXT:
     case spv::Op::OpTypeVectorIdEXT:
     // case spv::Op::OpTypeAccelerationStructureKHR: covered by
     // spv::Op::OpTypeAccelerationStructureNV
@@ -422,6 +423,7 @@ bool spvOpcodeIsBaseOpaqueType(spv::Op opcode) {
     case spv::Op::OpTypeForwardPointer:
     case spv::Op::OpTypePipeStorage:
     case spv::Op::OpTypeNamedBarrier:
+    case spv::Op::OpTypeRayQueryKHR:
       return true;
     default:
       return false;

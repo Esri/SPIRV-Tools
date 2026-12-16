@@ -36,6 +36,23 @@ spv_result_t ValidateUndef(ValidationState_t& _, const Instruction* inst) {
            << "Cannot create undefined values with 8- or 16-bit types";
   }
 
+  if (spvIsVulkanEnv(_.context()->target_env) &&
+      inst->opcode() == spv::Op::OpUndef) {
+    const spv::Op type_opcode = _.GetIdOpcode(inst->type_id());
+    switch (type_opcode) {
+      case spv::Op::OpTypeImage:
+      case spv::Op::OpTypeSampler:
+      case spv::Op::OpTypeSampledImage:
+      case spv::Op::OpTypeAccelerationStructureKHR:
+      case spv::Op::OpTypeTensorARM:
+        return _.diag(SPV_ERROR_INVALID_ID, inst)
+               << _.VkErrorID(12464) << "OpUndef Result Type must not be Op"
+               << spvOpcodeString(type_opcode);
+      default:
+        break;
+    }
+  }
+
   return SPV_SUCCESS;
 }
 
@@ -113,13 +130,25 @@ spv_result_t ValidateExpect(ValidationState_t& _, const Instruction* inst) {
 }
 
 spv_result_t ValidateAbort(ValidationState_t& _, const Instruction* inst) {
-  const auto message_type = _.FindDef(inst->GetOperandAs<uint32_t>(0u));
+  const uint32_t message_type_id = inst->GetOperandAs<uint32_t>(0u);
+  const auto message_type = _.FindDef(message_type_id);
   const auto source = _.FindDef(inst->GetOperandAs<uint32_t>(1u));
   const auto source_type = _.FindDef(source->type_id());
 
-  if (source_type == message_type) return SPV_SUCCESS;
+  if (!_.IsConcreteType(message_type_id)) {
+    return _.diag(SPV_ERROR_INVALID_ID, inst)
+           << "Message Type operand " << _.getIdName(message_type_id)
+           << " must be a concrete type";
+  }
 
-  if (!_.LogicallyMatch(source_type, message_type, false)) {
+  if (!source_type) {
+    return _.diag(SPV_ERROR_INVALID_ID, inst)
+           << "Message operand " << _.getIdName(source->id())
+           << " must be a value with a type";
+  }
+
+  if (source_type != message_type &&
+      !_.LogicallyMatch(source_type, message_type, false)) {
     return _.diag(SPV_ERROR_INVALID_ID, inst)
            << "Type of Message operand does not logically match the type of "
               "the Message Type operand";

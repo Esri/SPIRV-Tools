@@ -17,10 +17,28 @@
 #include <vector>
 
 #include "source/opt/ir_context.h"
+#include "source/util/hex_float.h"
 
 namespace spvtools {
 namespace opt {
 namespace analysis {
+
+float FloatConstant::GetFloatValue() const {
+  assert(type()->AsFloat()->width() == 32 &&
+         "Not a 32-bit floating point value.");
+  utils::FloatProxy<float> a(words()[0]);
+  return a.getAsFloat();
+}
+
+double FloatConstant::GetDoubleValue() const {
+  assert(type()->AsFloat()->width() == 64 &&
+         "Not a 32-bit floating point value.");
+  uint64_t combined_words = words()[1];
+  combined_words = combined_words << 32;
+  combined_words |= words()[0];
+  utils::FloatProxy<double> a(combined_words);
+  return a.getAsFloat();
+}
 
 float Constant::GetFloat() const {
   assert(type()->AsFloat() != nullptr && type()->AsFloat()->width() == 32);
@@ -106,7 +124,7 @@ uint64_t Constant::GetZeroExtendedValue() const {
   const auto* int_type = type()->AsInteger();
   assert(int_type != nullptr);
   const auto width = int_type->width();
-  assert(width <= 64);
+  assert(width > 0 && width <= 64);
 
   uint64_t value = 0;
   if (const IntConstant* ic = AsIntConstant()) {
@@ -115,6 +133,7 @@ uint64_t Constant::GetZeroExtendedValue() const {
     } else {
       value = ic->GetU64BitValue();
     }
+    value = utils::ZeroExtendValue(value, width);
   } else {
     assert(AsNullConstant() && "Must be an integer constant.");
   }
@@ -125,20 +144,20 @@ int64_t Constant::GetSignExtendedValue() const {
   const auto* int_type = type()->AsInteger();
   assert(int_type != nullptr);
   const auto width = int_type->width();
-  assert(width <= 64);
+  assert(width > 0 && width <= 64);
 
-  int64_t value = 0;
+  uint64_t value = 0;
   if (const IntConstant* ic = AsIntConstant()) {
     if (width <= 32) {
-      // Let the C++ compiler do the sign extension.
-      value = int64_t(ic->GetS32BitValue());
+      value = ic->GetU32BitValue();
     } else {
-      value = ic->GetS64BitValue();
+      value = ic->GetU64BitValue();
     }
+    value = utils::SignExtendValue(value, width);
   } else {
     assert(AsNullConstant() && "Must be an integer constant.");
   }
-  return value;
+  return static_cast<int64_t>(value);
 }
 
 ConstantManager::ConstantManager(IRContext* ctx) : ctx_(ctx) {
@@ -173,6 +192,9 @@ std::vector<const Constant*> ConstantManager::GetOperandConstants(
 
 uint32_t ConstantManager::FindDeclaredConstant(const Constant* c,
                                                uint32_t type_id) const {
+  if (c == nullptr) {
+    return 0;
+  }
   c = FindConstant(c);
   if (c == nullptr) {
     return 0;
@@ -204,7 +226,9 @@ std::vector<const Constant*> ConstantManager::GetConstantsFromIds(
 
 Instruction* ConstantManager::BuildInstructionAndAddToModule(
     const Constant* new_const, Module::inst_iterator* pos, uint32_t type_id) {
-  // TODO(1841): Handle id overflow.
+  if (new_const == nullptr) {
+    return nullptr;
+  }
   uint32_t new_id = context()->TakeNextId();
   if (new_id == 0) {
     return nullptr;
@@ -225,6 +249,9 @@ Instruction* ConstantManager::BuildInstructionAndAddToModule(
 
 Instruction* ConstantManager::GetDefiningInstruction(
     const Constant* c, uint32_t type_id, Module::inst_iterator* pos) {
+  if (c == nullptr) {
+    return nullptr;
+  }
   uint32_t decl_id = FindDeclaredConstant(c, type_id);
   if (decl_id == 0) {
     auto iter = context()->types_values_end();
@@ -354,6 +381,11 @@ const Constant* ConstantManager::GetConstantFromInst(const Instruction* inst) {
         }
         component_count = outer_dim_cst->GetZeroExtendedValue();
       }
+      // Cooperative matrix types have no component count and no constant
+      // class. Do not turn an empty component list into a null constant.
+      if (component_count == 0) {
+        return nullptr;
+      }
       literal_words_or_ids.assign(static_cast<size_t>(component_count), value);
       break;
     }
@@ -433,11 +465,17 @@ std::unique_ptr<Instruction> ConstantManager::CreateCompositeInstruction(
 
 const Constant* ConstantManager::GetConstant(
     const Type* type, const std::vector<uint32_t>& literal_words_or_ids) {
+  if (type == nullptr) {
+    return nullptr;
+  }
   auto cst = CreateConstant(type, literal_words_or_ids);
   return cst ? RegisterConstant(std::move(cst)) : nullptr;
 }
 
 const Constant* ConstantManager::GetNullCompositeConstant(const Type* type) {
+  if (type == nullptr) {
+    return nullptr;
+  }
   std::vector<uint32_t> literal_words_or_id;
 
   if (type->AsVector()) {
@@ -458,13 +496,21 @@ const Constant* ConstantManager::GetNullCompositeConstant(const Type* type) {
     // TODO (sfricke-lunarg) add proper struct support
     return nullptr;
   } else if (type->AsArray()) {
+    // An OpConstantComposite has three words before its constituents, and an
+    // instruction is at most 0xFFFF words long.
+    constexpr uint64_t kMaxConstituents = 0xFFFF - 3;
+    // UINT64_MAX means the length is not a known constant. A zero length is
+    // invalid, and would make GetConstant return a null constant.
+    const uint64_t element_count = type->NumberOfComponents();
+    if (element_count == 0 || element_count > kMaxConstituents) {
+      return nullptr;
+    }
     const Type* element_type = type->AsArray()->element_type();
     const uint32_t null_id = GetNullConstId(element_type);
-    assert(type->AsArray()->length_info().words[0] ==
-               analysis::Array::LengthInfo::kConstant &&
-           "unexpected array length");
-    const uint32_t element_count = type->AsArray()->length_info().words[0];
-    for (uint32_t i = 0; i < element_count; i++) {
+    if (null_id == 0) {
+      return nullptr;
+    }
+    for (uint64_t i = 0; i < element_count; i++) {
       literal_words_or_id.push_back(null_id);
     }
   } else if (type->AsTensorARM()) {
@@ -614,8 +660,14 @@ const Constant* ConstantManager::GetNumericVectorConstantWithWords(
                                      first_word + words_per_element);
     const analysis::Constant* element_constant =
         GetConstant(element_type, const_data);
-    auto element_id = GetDefiningInstruction(element_constant)->result_id();
-    element_ids.push_back(element_id);
+    if (!element_constant) {
+      return nullptr;
+    }
+    Instruction* element_inst = GetDefiningInstruction(element_constant);
+    if (!element_inst) {
+      return nullptr;
+    }
+    element_ids.push_back(element_inst->result_id());
   }
 
   return GetConstant(type, element_ids);
@@ -652,7 +704,14 @@ const Constant* ConstantManager::GetDoubleConst(double val) {
 uint32_t ConstantManager::GetSIntConstId(int32_t val) {
   Type* sint_type = context()->get_type_mgr()->GetSIntType();
   const Constant* c = GetConstant(sint_type, {static_cast<uint32_t>(val)});
-  return GetDefiningInstruction(c)->result_id();
+  if (!c) {
+    return 0;
+  }
+  Instruction* inst = GetDefiningInstruction(c);
+  if (!inst) {
+    return 0;
+  }
+  return inst->result_id();
 }
 
 const Constant* ConstantManager::GetIntConst(uint64_t val, int32_t bitWidth,
@@ -683,12 +742,26 @@ const Constant* ConstantManager::GetIntConst(uint64_t val, int32_t bitWidth,
 uint32_t ConstantManager::GetUIntConstId(uint32_t val) {
   Type* uint_type = context()->get_type_mgr()->GetUIntType();
   const Constant* c = GetConstant(uint_type, {val});
-  return GetDefiningInstruction(c)->result_id();
+  if (!c) {
+    return 0;
+  }
+  Instruction* inst = GetDefiningInstruction(c);
+  if (!inst) {
+    return 0;
+  }
+  return inst->result_id();
 }
 
 uint32_t ConstantManager::GetNullConstId(const Type* type) {
   const Constant* c = GetConstant(type, {});
-  return GetDefiningInstruction(c)->result_id();
+  if (!c) {
+    return 0;
+  }
+  Instruction* inst = GetDefiningInstruction(c);
+  if (!inst) {
+    return 0;
+  }
+  return inst->result_id();
 }
 
 const Constant* ConstantManager::GenerateIntegerConstant(

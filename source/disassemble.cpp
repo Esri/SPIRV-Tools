@@ -228,9 +228,16 @@ spv_result_t Disassembler::HandleInstruction(
   return SPV_SUCCESS;
 }
 
-// Helper to get the operand of an instruction as an id.
+// Helper to get the operand of an instruction as an id.  Returns 0 if the
+// instruction has no such operand.  With
+// SPV_BINARY_TO_TEXT_OPTION_HANDLE_UNKNOWN_OPCODES the parser hands back
+// instructions whose operands it could not decode, with num_operands set to 0
+// and num_words left intact, so the operand count cannot be inferred from the
+// opcode.  Zero is already the "no such block" value for the successor fields
+// filled in below.
 uint32_t GetOperand(const spv_parsed_instruction_t* instruction,
                     uint32_t operand) {
+  if (operand >= instruction->num_operands) return 0;
   return instruction->words[instruction->operands[operand].offset];
 }
 
@@ -313,8 +320,13 @@ void Nest(ControlFlowGraph& cfg,
     return;
   }
 
-  const uint32_t block_index = id_to_index.at(id);
-  SingleBlock& block = cfg.blocks[block_index];
+  // The id may not refer to a block in this function if the CFG is malformed.
+  const auto iter = id_to_index.find(id);
+  if (iter == id_to_index.end()) {
+    return;
+  }
+
+  SingleBlock& block = cfg.blocks[iter->second];
 
   if (!block.nest_level_assigned) {
     block.nest_level = level;
@@ -401,9 +413,17 @@ struct StackEntry {
 void VisitSuccesor(std::stack<StackEntry>* dfs_stack,
                    const std::unordered_map<uint32_t, uint32_t>& id_to_index,
                    uint32_t id) {
-  if (id != 0) {
-    dfs_stack->push({id_to_index.at(id), false});
+  if (id == 0) {
+    return;
   }
+
+  // The id may not refer to a block in this function if the CFG is malformed.
+  const auto iter = id_to_index.find(id);
+  if (iter == id_to_index.end()) {
+    return;
+  }
+
+  dfs_stack->push({iter->second, false});
 }
 
 // Given the control flow graph, calculates and returns the reverse post-order

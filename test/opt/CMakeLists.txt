@@ -28,6 +28,7 @@ add_spvtools_unittest(TARGET opt
        code_sink_test.cpp
        combine_access_chains_test.cpp
        coop_matrix_decode_vector_opt_test.cpp
+       cooperative_vector_ext_test.cpp
        compact_ids_test.cpp
        constants_test.cpp
        constant_manager_test.cpp
@@ -35,6 +36,7 @@ add_spvtools_unittest(TARGET opt
        convert_relaxed_to_half_test.cpp
        convert_to_sampled_image_test.cpp
        convert_to_untyped_test.cpp
+       convert_ubo_to_push_constant_test.cpp
        copy_prop_array_test.cpp
        dataflow.cpp
        dead_branch_elim_test.cpp
@@ -81,6 +83,7 @@ add_spvtools_unittest(TARGET opt
        modify_maximal_reconvergence_test.cpp
        module_test.cpp
        module_utils.h
+       nonwritable_propagation_test.cpp
        opextinst_forward_ref_fixup_pass_test.cpp
        optimizer_test.cpp
        pass_manager_test.cpp
@@ -124,11 +127,4 @@ add_spvtools_unittest(TARGET opt
   LIBS SPIRV-Tools-opt
   PCH_FILE pch_test_opt
 )
-if (NOT "${SPIRV_SKIP_TESTS}" AND TARGET gmock_main)
-  if (MSVC)
-    # MSVC builds (e.g., VS 2017, VS 2022) require /bigobj on test_opt to avoid
-    # exceeding the object file section limit.
-    # https://github.com/KhronosGroup/SPIRV-Tools/issues/5335
-    target_compile_options(test_opt PRIVATE /bigobj)
-  endif()
-endif()
+

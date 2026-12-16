@@ -340,6 +340,9 @@ typedef enum spv_operand_type_t {
   // SPV_QCOM_image_processing3
   SPV_OPERAND_TYPE_GATHER_MODES,
 
+  // SPV_QCOM_image_vector_read_write
+  SPV_OPERAND_TYPE_ACCESS_SHAPE,
+
   // This is a sentinel value, and does not represent an operand type.
   // It should come last.
   SPV_OPERAND_TYPE_NUM_OPERAND_TYPES,
@@ -370,6 +373,7 @@ typedef enum spv_ext_inst_type_t {
   SPV_EXT_INST_TYPE_TOSA_001000_1,
   SPV_EXT_INST_TYPE_ARM_MOTION_ENGINE_100,
   SPV_EXT_INST_TYPE_ARM_EXPERIMENTAL_ML_OPERATIONS,
+  SPV_EXT_INST_TYPE_NONSEMANTIC_DEBUGPRINTF,
 
   // Multiple distinct extended instruction set types could return this
   // value, if they are prefixed with NonSemantic. and are otherwise
